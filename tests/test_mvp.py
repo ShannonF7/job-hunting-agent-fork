@@ -4,10 +4,12 @@ import unittest
 from pathlib import Path
 
 from backend.db.database import connect, initialize
-from backend.services.application_service import create_application, transition_application
+from backend.services.application_service import build_application_queue, create_application, transition_application
 from backend.services.job_service import add_job, get_job, normalize_url
 from backend.services.matching_service import score_job
 from backend.services.profile_service import get_profile, import_profile
+from backend.services.resume_service import select_resume
+from backend.services.workflow_service import prepare_application
 
 
 PROFILE = {
@@ -17,8 +19,9 @@ PROFILE = {
     "experience": [{"duration_years": 1}],
     "skills": ["Python", "FastAPI", "LangChain", "RAG"],
     "projects": [{"name": "Agent Runtime", "details": "使用 Python、FastAPI、RAG 和向量检索"}],
+    "resumes": [],
     "source_ledger": [
-        {"category": "skill", "value": "Python FastAPI RAG", "source": "resume.pdf", "verified": True, "confidence": 1.0}
+        {"id": "skill-python", "category": "skill", "value": "Python FastAPI RAG", "source": "resume.pdf", "verified": True, "confidence": 1.0}
     ],
 }
 
@@ -40,7 +43,29 @@ class MvpTestCase(unittest.TestCase):
         initialize(self.connection)
 
         profile_path = Path(self.temp_dir.name) / "profile.json"
-        profile_path.write_text(json.dumps(PROFILE, ensure_ascii=False), encoding="utf-8")
+        agent_resume = Path(self.temp_dir.name) / "resume-agent.pdf"
+        backend_resume = Path(self.temp_dir.name) / "resume-backend.pdf"
+        agent_resume.write_bytes(b"%PDF-agent")
+        backend_resume.write_bytes(b"%PDF-backend")
+        profile = json.loads(json.dumps(PROFILE, ensure_ascii=False))
+        profile["resumes"] = [
+            {
+                "id": "resume-agent",
+                "file_path": str(agent_resume),
+                "target_roles": ["Agent 工程师"],
+                "skills": ["Agent", "Python", "FastAPI", "RAG", "LangChain"],
+                "evidence_ids": ["skill-python"],
+                "verified": True,
+            },
+            {
+                "id": "resume-backend",
+                "file_path": str(backend_resume),
+                "target_roles": ["Python 后端工程师"],
+                "skills": ["Python", "Django", "MySQL"],
+                "verified": True,
+            },
+        ]
+        profile_path.write_text(json.dumps(profile, ensure_ascii=False), encoding="utf-8")
         import_profile(self.connection, profile_path)
         self.job_result = add_job(self.connection, JOB)
 
@@ -79,6 +104,34 @@ class MvpTestCase(unittest.TestCase):
         self.assertTrue(first["created"])
         self.assertFalse(second["created"])
         self.assertEqual(first["application_id"], second["application_id"])
+
+    def test_resume_selector_picks_role_specific_variant(self):
+        selection = select_resume(get_profile(self.connection), get_job(self.connection, self.job_result["job_id"]))
+        self.assertEqual("resume-agent", selection["resume_id"])
+        self.assertGreater(selection["selection_score"], 80)
+
+    def test_resume_selector_rejects_unverified_evidence_reference(self):
+        profile = get_profile(self.connection)
+        profile["resumes"][0]["evidence_ids"] = ["missing-evidence"]
+        with self.assertRaises(ValueError):
+            select_resume(profile, get_job(self.connection, self.job_result["job_id"]))
+
+    def test_prepare_application_stops_below_threshold(self):
+        result = prepare_application(self.connection, self.job_result["job_id"], min_fit_score=99)
+        self.assertFalse(result["recommended"])
+        self.assertEqual("SCORED", result["state"])
+        self.assertEqual([], build_application_queue(self.connection)["applications"])
+
+    def test_prepare_application_selects_resume_and_exports_queue(self):
+        result = prepare_application(self.connection, self.job_result["job_id"], min_fit_score=70)
+        self.assertTrue(result["recommended"])
+        self.assertEqual("QUEUED", result["state"])
+        self.assertEqual("resume-agent", result["resume"]["resume_id"])
+        queue = build_application_queue(self.connection, "workspace/candidate-profile.json")
+        self.assertEqual(1, len(queue["applications"]))
+        self.assertEqual("pending", queue["applications"][0]["status"])
+        self.assertEqual("resume-agent", queue["applications"][0]["resume_variant"])
+        self.assertFalse(queue["applications"][0]["submission_confirmed"])
 
 
 if __name__ == "__main__":

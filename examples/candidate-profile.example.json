@@ -5,12 +5,29 @@
     "target_roles": ["Agent 工程师"],
     "locations": ["北京"]
   },
-  "education": [],
+  "education": [{"degree": "硕士"}],
   "experience": [],
-  "projects": [],
+  "projects": [
+    {
+      "name": "<PROJECT_NAME>",
+      "details": "使用 Python、FastAPI、RAG 和 Agent 工作流实现可验证的示例项目"
+    }
+  ],
   "skills": ["Python", "FastAPI", "RAG"],
+  "resumes": [
+    {
+      "id": "resume-agent",
+      "name": "Agent 基础简历",
+      "file_path": "workspace/resumes/resume-agent.pdf",
+      "target_roles": ["Agent 工程师", "LLM 应用工程师"],
+      "skills": ["Python", "FastAPI", "RAG", "Agent"],
+      "evidence_ids": ["skills-core"],
+      "verified": true
+    }
+  ],
   "source_ledger": [
     {
+      "id": "skills-core",
       "category": "skill",
       "value": "Python FastAPI RAG",
       "source": "<SOURCE_FILE>",

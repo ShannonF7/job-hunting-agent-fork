@@ -4,13 +4,15 @@ from pathlib import Path
 
 from backend.db.database import connect, initialize
 from backend.services.application_service import (
+    build_application_queue,
     create_application,
     summarize_applications,
     transition_application,
 )
 from backend.services.job_service import add_job, get_job
-from backend.services.matching_service import score_job
+from backend.services.matching_service import save_job_match, score_job
 from backend.services.profile_service import get_profile, import_profile
+from backend.services.workflow_service import prepare_application
 
 
 def _print(value):
@@ -38,11 +40,20 @@ def build_parser():
     application = commands.add_parser("application-create", help="Create a tracked application")
     application.add_argument("job_id")
 
+    prepare = commands.add_parser("application-prepare", help="Score, select a resume, and queue a recommended application")
+    prepare.add_argument("job_id")
+    prepare.add_argument("--profile-id", default="default")
+    prepare.add_argument("--min-score", type=float, default=70.0)
+
     transition = commands.add_parser("application-transition", help="Record an application state change")
     transition.add_argument("application_id")
     transition.add_argument("state")
     transition.add_argument("--note", default="")
     transition.add_argument("--approved", action="store_true")
+
+    export = commands.add_parser("queue-export", help="Export a browser-executor-compatible application queue")
+    export.add_argument("output")
+    export.add_argument("--default-profile", default="candidate-profile.json")
 
     commands.add_parser("summary", help="Show application counts by state")
     return parser
@@ -62,14 +73,12 @@ def main(argv=None):
             _print(add_job(connection, payload))
         elif args.command == "job-score":
             result = score_job(get_profile(connection, args.profile_id), get_job(connection, args.job_id))
-            connection.execute(
-                "INSERT INTO job_matches (job_id, profile_id, fit_score, score_json) VALUES (?, ?, ?, ?)",
-                (args.job_id, args.profile_id, result["fit_score"], json.dumps(result, ensure_ascii=False)),
-            )
-            connection.commit()
+            save_job_match(connection, args.profile_id, result)
             _print(result)
         elif args.command == "application-create":
             _print(create_application(connection, args.job_id))
+        elif args.command == "application-prepare":
+            _print(prepare_application(connection, args.job_id, args.profile_id, args.min_score))
         elif args.command == "application-transition":
             _print(
                 transition_application(
@@ -80,6 +89,12 @@ def main(argv=None):
                     approval_granted=args.approved,
                 )
             )
+        elif args.command == "queue-export":
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            queue = build_application_queue(connection, args.default_profile)
+            output.write_text(json.dumps(queue, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _print({"output": str(output.resolve()), "applications": len(queue["applications"])})
         elif args.command == "summary":
             _print(summarize_applications(connection))
     return 0

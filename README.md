@@ -19,16 +19,22 @@ The first vertical slice supports:
 - verified candidate profile import;
 - normalized job URL deduplication and JD snapshots;
 - deterministic JD parsing and seven-component fit scoring;
+- verified base-resume selection and score-threshold shortlisting;
 - SQLite application and event tracking;
+- browser-executor-compatible queue export;
 - an explicit state machine that rejects submission without immediate approval;
 - repo-local `$job-hunt`, `$job-match`, and `$resume-autofill-agent` Skills.
 
 Requires Python 3.9 or newer. On this development machine, use `D:\python\python.exe`:
 
+Before preparing an application, replace the example metadata with verified facts and put the referenced PDF at `workspace/resumes/resume-agent.pdf`. Use the `job_id` printed by `job-add` in the next command.
+
 ```powershell
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db init
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db profile-import examples/candidate-profile.example.json
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db job-add examples/job.example.json
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db application-prepare JOB_ID --min-score 70
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db queue-export workspace/application-queue.json
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db summary
 D:\python\python.exe -m unittest discover -s tests -v
 ```

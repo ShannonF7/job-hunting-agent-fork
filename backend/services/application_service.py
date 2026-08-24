@@ -43,6 +43,18 @@ NEXT_STATES = {
 
 TERMINAL_OR_ESCAPE_STATES = {"REJECTED", "CLOSED", "SKIPPED", "FAILED", "WITHDRAWN", "OFFER"}
 
+QUEUE_STATUS = {
+    "QUEUED": "pending",
+    "FILLING": "in_progress",
+    "NEEDS_USER": "needs_user",
+    "DRAFT_READY": "draft_saved",
+    "AWAITING_APPROVAL": "draft_saved",
+    "SUBMITTING": "in_progress",
+    "SUBMITTED": "submitted",
+    "SKIPPED": "skipped",
+    "FAILED": "failed",
+}
+
 
 def create_application(connection, job_id):
     if connection.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone() is None:
@@ -58,6 +70,29 @@ def create_application(connection, job_id):
     )
     connection.commit()
     return {"application_id": application_id, "job_id": job_id, "state": "DISCOVERED", "created": True}
+
+
+def get_application(connection, application_id):
+    row = connection.execute("SELECT * FROM applications WHERE id = ?", (application_id,)).fetchone()
+    if row is None:
+        raise ValueError("Application {!r} does not exist".format(application_id))
+    return dict(row)
+
+
+def attach_resume_version(connection, application_id, resume_version_id):
+    application = get_application(connection, application_id)
+    resume = connection.execute(
+        "SELECT job_id FROM resume_versions WHERE id = ?", (resume_version_id,)
+    ).fetchone()
+    if resume is None:
+        raise ValueError("Resume version {!r} does not exist".format(resume_version_id))
+    if resume["job_id"] != application["job_id"]:
+        raise ValueError("Resume version belongs to a different job")
+    connection.execute(
+        "UPDATE applications SET resume_version_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (resume_version_id, application_id),
+    )
+    connection.commit()
 
 
 def transition_application(connection, application_id, to_state, note="", approval_granted=False):
@@ -92,3 +127,56 @@ def transition_application(connection, application_id, to_state, note="", approv
 def summarize_applications(connection):
     rows = connection.execute("SELECT state, COUNT(*) AS count FROM applications GROUP BY state ORDER BY state").fetchall()
     return {row["state"]: row["count"] for row in rows}
+
+
+def build_application_queue(connection, default_profile="candidate-profile.json"):
+    states = tuple(QUEUE_STATUS)
+    placeholders = ",".join("?" for _ in states)
+    rows = connection.execute(
+        """
+        SELECT
+            a.id,
+            a.state,
+            a.submission_approved,
+            j.company,
+            j.title,
+            j.url,
+            rv.base_resume_id,
+            rv.file_path,
+            (SELECT fit_score FROM job_matches WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS fit_score,
+            (SELECT COUNT(*) FROM application_events WHERE application_id = a.id AND to_state = 'FILLING') AS attempts
+        FROM applications AS a
+        JOIN jobs AS j ON j.id = a.job_id
+        JOIN resume_versions AS rv ON rv.id = a.resume_version_id
+        WHERE a.state IN ({})
+        ORDER BY fit_score DESC, a.created_at ASC
+        """.format(placeholders),
+        states,
+    ).fetchall()
+    applications = []
+    for priority, row in enumerate(rows, start=1):
+        applications.append(
+            {
+                "id": row["id"],
+                "company": row["company"],
+                "role": row["title"],
+                "url": row["url"],
+                "status": QUEUE_STATUS[row["state"]],
+                "priority": priority,
+                "resume_variant": row["base_resume_id"],
+                "resume_path": row["file_path"],
+                "portfolio_items": [],
+                "attempts": row["attempts"],
+                "last_checked_at": None,
+                "draft_verified": row["state"] in {"DRAFT_READY", "AWAITING_APPROVAL", "SUBMITTING", "SUBMITTED"},
+                "submission_confirmed": bool(row["submission_approved"]),
+                "fit_score": row["fit_score"],
+                "notes": ["application_state: {}".format(row["state"])],
+            }
+        )
+    return {
+        "schema_version": 1,
+        "mode": "verified_draft",
+        "default_profile": default_profile,
+        "applications": applications,
+    }

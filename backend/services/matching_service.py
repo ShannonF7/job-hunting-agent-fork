@@ -1,3 +1,4 @@
+import json
 import re
 
 
@@ -168,3 +169,11 @@ def score_job(profile, job):
         "missing": sorted(missing),
         "why_apply": "Strong evidence-backed overlap" if fit_score >= 75 else "Review component scores before shortlisting",
     }
+
+
+def save_job_match(connection, profile_id, result):
+    connection.execute(
+        "INSERT INTO job_matches (job_id, profile_id, fit_score, score_json) VALUES (?, ?, ?, ?)",
+        (result["job_id"], profile_id, result["fit_score"], json.dumps(result, ensure_ascii=False)),
+    )
+    connection.commit()
