@@ -1,12 +1,41 @@
-# Resume Autofill Agent / 简历自动填写 Agent
+# Job Hunting Agent / 秋招求职智能体
 
 [![MIT License](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE)
 ![Bilingual](https://img.shields.io/badge/中文%20%2B%20English-ready-2563eb)
 ![Human in the loop](https://img.shields.io/badge/final%20submit-human%20confirmed-f97316)
 
-> A bilingual agent for organizing verified candidate information and filling online application forms.
+> Evidence-grounded job analysis, matching, application preparation, browser execution, and human-approved submission.
 >
-> 整理可复用的个人信息，并协助填写不同招聘网站的简历表单。
+> 基于可追溯候选人资料完成岗位分析、匹配、投递准备和网申填写，最终提交始终由用户即时批准。
+
+This project evolves [CCC-Zach/resume-autofill-agent](https://github.com/CCC-Zach/resume-autofill-agent) into a complete job-hunting lifecycle agent. The original browser executor and its safety model are preserved as the repo-local `$resume-autofill-agent` Skill.
+
+本项目基于 `CCC-Zach/resume-autofill-agent` 继续开发。原项目的浏览器执行器和安全约束保留为 repo-local `$resume-autofill-agent` Skill，而新的后端负责岗位、匹配、状态机和审计记录。
+
+## Current MVP / 当前可运行版本
+
+The first vertical slice supports:
+
+- verified candidate profile import;
+- normalized job URL deduplication and JD snapshots;
+- deterministic JD parsing and seven-component fit scoring;
+- SQLite application and event tracking;
+- an explicit state machine that rejects submission without immediate approval;
+- repo-local `$job-hunt`, `$job-match`, and `$resume-autofill-agent` Skills.
+
+Requires Python 3.9 or newer. On this development machine, use `D:\python\python.exe`:
+
+```powershell
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db init
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db profile-import examples/candidate-profile.example.json
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db job-add examples/job.example.json
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db summary
+D:\python\python.exe -m unittest discover -s tests -v
+```
+
+Real resumes, profiles, generated documents, and the SQLite database belong in the ignored `workspace/` directory. Examples and tests contain placeholders only.
+
+## Application Executor / 网申执行器
 
 Many recruitment websites do not parse uploaded resumes reliably. Dates may be wrong, education entries may be duplicated, project fields may be misplaced, and uploading a resume may overwrite information entered earlier.
 
@@ -52,25 +81,25 @@ Your final confirmation → submit
 
 ## Installation / 安装
 
-Clone the repository, then copy the skill package into your Codex skills directory.
+Clone the repository and open the repository root as the Codex workspace. Skills under `.agents/skills/` are repo-local and do not need to be copied to a personal skills directory.
 
-克隆仓库，然后把 Skill 包复制到 Codex 的 skills 目录。
+克隆仓库后，把仓库根目录作为 Codex workspace 打开；`.agents/skills/` 下的 Skill 会随项目使用，无需复制到个人目录。
 
 ### Windows PowerShell
 
 ```powershell
 git clone https://github.com/CCC-Zach/resume-autofill-agent.git
-Copy-Item -Recurse -Force .\resume-autofill-agent\skill\resume-autofill-agent "$HOME\.codex\skills\resume-autofill-agent"
+Set-Location .\resume-autofill-agent
 ```
 
 ### macOS / Linux
 
 ```bash
 git clone https://github.com/CCC-Zach/resume-autofill-agent.git
-cp -R resume-autofill-agent/skill/resume-autofill-agent ~/.codex/skills/
+cd resume-autofill-agent
 ```
 
-Restart Codex or open a new task after installation. / 安装后重启 Codex，或新建一个任务。
+Open a new Codex task in the repository root after cloning. / 克隆后在仓库根目录新建 Codex 任务。
 
 Upgrading from versions that used `$student-resume-autofill`? Install the new folder and use `$resume-autofill-agent`. The old invocation name may be kept locally as a compatibility alias, but new installations and documentation use only the canonical name. / 从旧版升级时，请安装新目录并改用 `$resume-autofill-agent`。本机可保留旧调用名作为兼容别名，但新安装与文档统一使用正式名称。
 
@@ -100,7 +129,7 @@ Codex will prefer any native browser or computer-use capability already availabl
 Codex 会优先使用已有的原生 browser 或 computer-use 能力。若都不可用，只需为本地桥接器安装一次轻量依赖：
 
 ```bash
-cd skill/resume-autofill-agent/scripts/browser-bridge
+cd .agents/skills/resume-autofill-agent/scripts/browser-bridge
 npm ci --ignore-scripts
 node browser_bridge.cjs --doctor --browser chrome
 node browser_bridge.cjs --browser chrome --url "https://company.example/application"
@@ -117,7 +146,7 @@ If Google rejects a Playwright-launched browser as “not secure,” do not keep
 如果 Google 提示“此浏览器或应用可能不安全”，不要反复重试。先原生启动 Chrome 并完成登录，再从本机接管：
 
 ```bash
-cd skill/resume-autofill-agent/scripts/browser-bridge
+cd .agents/skills/resume-autofill-agent/scripts/browser-bridge
 node native_cdp_launcher.cjs --doctor --browser chrome --port 9333
 node native_cdp_launcher.cjs --browser chrome --port 9333 --url "https://company.example/application"
 # Finish login in the opened Chrome window, then:
@@ -135,7 +164,7 @@ Yes. [Tencent WorkBuddy](https://www.codebuddy.cn/docs/workbuddy/Quickstart) can
 3. Zip the Skill package: / 打包本 Skill：
 
 ```powershell
-python .\skill\resume-autofill-agent\scripts\package_skill.py --output .\resume-autofill-agent.zip
+    python .\.agents\skills\resume-autofill-agent\scripts\package_skill.py --output .\resume-autofill-agent.zip
 ```
 
 4. Choose **Skills → Add Skill → Upload Skill**, select the ZIP, and enable it. / 选择“技能 → 添加技能 → 上传技能”，导入 ZIP 并启用。
@@ -182,7 +211,7 @@ Real personal information must stay outside the skill directory. The included te
 ## Repository layout / 仓库结构
 
 ```text
-skill/resume-autofill-agent/
+.agents/skills/resume-autofill-agent/
 ├── SKILL.md
 ├── agents/openai.yaml
 ├── assets/
@@ -212,9 +241,9 @@ skill/resume-autofill-agent/
 ## Privacy guard / 隐私工具
 
 ```bash
-python skill/resume-autofill-agent/scripts/profile_guard.py init --output profile.json
-python skill/resume-autofill-agent/scripts/profile_guard.py sanitize --input private.json --output shared.json
-python skill/resume-autofill-agent/scripts/profile_guard.py audit --path skill/resume-autofill-agent
+python .agents/skills/resume-autofill-agent/scripts/profile_guard.py init --output profile.json
+python .agents/skills/resume-autofill-agent/scripts/profile_guard.py sanitize --input private.json --output shared.json
+python .agents/skills/resume-autofill-agent/scripts/profile_guard.py audit --path .agents/skills/resume-autofill-agent
 ```
 
 ## License / 许可证

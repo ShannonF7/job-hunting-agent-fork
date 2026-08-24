@@ -1,0 +1,8 @@
+[project]
+name = "job-hunting-agent"
+version = "0.1.0"
+description = "Evidence-grounded job hunting workflow with human-approved application submission"
+requires-python = ">=3.9"
+
+[tool.unittest]
+start-directory = "tests"

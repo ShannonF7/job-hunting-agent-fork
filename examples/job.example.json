@@ -1,0 +1,8 @@
+{
+  "company": "Example Company",
+  "title": "Agent 工程师",
+  "location": "北京",
+  "url": "https://careers.example.invalid/jobs/001",
+  "source": "manual",
+  "jd_raw": "校招岗位。本科及以上。负责使用 Python、FastAPI 和 RAG 开发 Agent 应用。"
+}

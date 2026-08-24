@@ -1,0 +1,21 @@
+{
+  "profile_version": "1.0",
+  "identity": {"name": "<FULL_NAME>"},
+  "application_preferences": {
+    "target_roles": ["Agent 工程师"],
+    "locations": ["北京"]
+  },
+  "education": [],
+  "experience": [],
+  "projects": [],
+  "skills": ["Python", "FastAPI", "RAG"],
+  "source_ledger": [
+    {
+      "category": "skill",
+      "value": "Python FastAPI RAG",
+      "source": "<SOURCE_FILE>",
+      "verified": true,
+      "confidence": 1.0
+    }
+  ]
+}
