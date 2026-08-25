@@ -35,6 +35,10 @@ D:\python\python.exe -m backend.app --db workspace/job-hunt.db profile-import ex
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db job-add examples/job.example.json
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db application-prepare JOB_ID --min-score 70
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db queue-export workspace/application-queue.json
+# Run the browser executor, then import its updated queue:
+D:\python\python.exe -m backend.app --db workspace/job-hunt.db queue-sync workspace/application-queue.json
+# For a confirmed submission, approve only its exact ID on that sync command:
+# D:\python\python.exe -m backend.app --db workspace/job-hunt.db queue-sync workspace/application-queue.json --approve-submission APP_ID
 D:\python\python.exe -m backend.app --db workspace/job-hunt.db summary
 D:\python\python.exe -m unittest discover -s tests -v
 ```

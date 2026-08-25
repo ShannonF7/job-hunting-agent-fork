@@ -4,7 +4,13 @@ import unittest
 from pathlib import Path
 
 from backend.db.database import connect, initialize
-from backend.services.application_service import build_application_queue, create_application, transition_application
+from backend.services.application_service import (
+    build_application_queue,
+    create_application,
+    get_application,
+    sync_application_queue,
+    transition_application,
+)
 from backend.services.job_service import add_job, get_job, normalize_url
 from backend.services.matching_service import score_job
 from backend.services.profile_service import get_profile, import_profile
@@ -132,6 +138,56 @@ class MvpTestCase(unittest.TestCase):
         self.assertEqual("pending", queue["applications"][0]["status"])
         self.assertEqual("resume-agent", queue["applications"][0]["resume_variant"])
         self.assertFalse(queue["applications"][0]["submission_confirmed"])
+
+    def test_queue_sync_imports_verified_draft(self):
+        prepare_application(self.connection, self.job_result["job_id"], min_fit_score=70)
+        queue = build_application_queue(self.connection)
+        queue["applications"][0].update({"status": "draft_saved", "draft_verified": True})
+
+        result = sync_application_queue(self.connection, queue)
+
+        self.assertEqual(1, result["updated"])
+        self.assertEqual("AWAITING_APPROVAL", result["applications"][0]["state"])
+
+    def test_queue_sync_rejects_forged_submission_without_explicit_approval(self):
+        prepared = prepare_application(self.connection, self.job_result["job_id"], min_fit_score=70)
+        queue = build_application_queue(self.connection)
+        queue["applications"][0].update({"status": "draft_saved", "draft_verified": True})
+        sync_application_queue(self.connection, queue)
+        queue["applications"][0].update({"status": "submitted", "submission_confirmed": True})
+
+        with self.assertRaises(PermissionError):
+            sync_application_queue(self.connection, queue)
+
+        application = get_application(self.connection, prepared["application_id"])
+        self.assertEqual("AWAITING_APPROVAL", application["state"])
+        self.assertFalse(application["submission_approved"])
+
+    def test_queue_sync_imports_explicitly_approved_submission(self):
+        prepared = prepare_application(self.connection, self.job_result["job_id"], min_fit_score=70)
+        queue = build_application_queue(self.connection)
+        queue["applications"][0].update({"status": "draft_saved", "draft_verified": True})
+        sync_application_queue(self.connection, queue)
+        queue["applications"][0].update({"status": "submitted", "submission_confirmed": True})
+
+        result = sync_application_queue(self.connection, queue, [prepared["application_id"]])
+
+        application = get_application(self.connection, prepared["application_id"])
+        self.assertEqual("SUBMITTED", result["applications"][0]["state"])
+        self.assertEqual("SUBMITTED", application["state"])
+        self.assertTrue(application["submission_approved"])
+
+    def test_queue_sync_rejects_identity_mismatch_without_state_change(self):
+        prepared = prepare_application(self.connection, self.job_result["job_id"], min_fit_score=70)
+        queue = build_application_queue(self.connection)
+        queue["applications"][0].update(
+            {"company": "伪造公司", "status": "draft_saved", "draft_verified": True}
+        )
+
+        with self.assertRaises(ValueError):
+            sync_application_queue(self.connection, queue)
+
+        self.assertEqual("QUEUED", get_application(self.connection, prepared["application_id"])["state"])
 
 
 if __name__ == "__main__":

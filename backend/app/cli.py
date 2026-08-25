@@ -6,6 +6,7 @@ from backend.db.database import connect, initialize
 from backend.services.application_service import (
     build_application_queue,
     create_application,
+    sync_application_queue,
     summarize_applications,
     transition_application,
 )
@@ -55,6 +56,16 @@ def build_parser():
     export.add_argument("output")
     export.add_argument("--default-profile", default="candidate-profile.json")
 
+    sync = commands.add_parser("queue-sync", help="Import guarded browser-executor queue outcomes")
+    sync.add_argument("queue")
+    sync.add_argument(
+        "--approve-submission",
+        action="append",
+        default=[],
+        metavar="APPLICATION_ID",
+        help="Explicitly approve a submission reported for this application ID",
+    )
+
     commands.add_parser("summary", help="Show application counts by state")
     return parser
 
@@ -95,6 +106,9 @@ def main(argv=None):
             queue = build_application_queue(connection, args.default_profile)
             output.write_text(json.dumps(queue, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             _print({"output": str(output.resolve()), "applications": len(queue["applications"])})
+        elif args.command == "queue-sync":
+            queue = json.loads(Path(args.queue).read_text(encoding="utf-8"))
+            _print(sync_application_queue(connection, queue, args.approve_submission))
         elif args.command == "summary":
             _print(summarize_applications(connection))
     return 0

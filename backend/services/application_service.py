@@ -180,3 +180,167 @@ def build_application_queue(connection, default_profile="candidate-profile.json"
         "default_profile": default_profile,
         "applications": applications,
     }
+
+
+def _validate_transition_path(current_state, transitions):
+    simulated = current_state
+    for to_state, approval_granted in transitions:
+        allowed = set(NEXT_STATES.get(simulated, set()))
+        if simulated not in TERMINAL_OR_ESCAPE_STATES:
+            allowed.update({"CLOSED", "SKIPPED", "FAILED", "WITHDRAWN"})
+        if to_state not in allowed:
+            raise ValueError("Invalid queue transition {} -> {}".format(simulated, to_state))
+        if to_state == "SUBMITTING" and not approval_granted:
+            raise PermissionError("Immediate user approval is required before SUBMITTING")
+        simulated = to_state
+
+
+def _queue_transition_plan(current_state, submission_approved, item, approval_granted=False):
+    status = item.get("status")
+    draft_verified = item.get("draft_verified")
+    submission_confirmed = item.get("submission_confirmed")
+    if not isinstance(draft_verified, bool) or not isinstance(submission_confirmed, bool):
+        raise ValueError("draft_verified and submission_confirmed must be booleans")
+    if status in {"pending", "needs_user", "draft_saved", "skipped"} and submission_confirmed:
+        raise PermissionError("Submission confirmation cannot be stored before a submit action")
+
+    if status == "pending":
+        transitions = [] if current_state == "QUEUED" else [("QUEUED", False)]
+    elif status == "in_progress" and submission_confirmed:
+        if not draft_verified:
+            raise ValueError("A submit attempt requires a verified draft")
+        if current_state == "SUBMITTING" and submission_approved:
+            transitions = []
+        else:
+            if not approval_granted:
+                raise PermissionError("Explicit CLI approval is required for this submit attempt")
+            transitions = [("SUBMITTING", True)]
+    elif status == "in_progress":
+        if current_state == "QUEUED":
+            transitions = [("FILLING", False)]
+        elif current_state == "NEEDS_USER":
+            transitions = [("FILLING", False)]
+        else:
+            transitions = [] if current_state == "FILLING" else [("FILLING", False)]
+    elif status == "needs_user":
+        if current_state == "QUEUED":
+            transitions = [("FILLING", False), ("NEEDS_USER", False)]
+        else:
+            transitions = [] if current_state == "NEEDS_USER" else [("NEEDS_USER", False)]
+    elif status == "draft_saved":
+        if not draft_verified:
+            raise ValueError("draft_saved requires draft_verified=true")
+        paths = {
+            "QUEUED": [("FILLING", False), ("DRAFT_READY", False), ("AWAITING_APPROVAL", False)],
+            "FILLING": [("DRAFT_READY", False), ("AWAITING_APPROVAL", False)],
+            "NEEDS_USER": [("DRAFT_READY", False), ("AWAITING_APPROVAL", False)],
+            "DRAFT_READY": [("AWAITING_APPROVAL", False)],
+            "AWAITING_APPROVAL": [],
+        }
+        if current_state not in paths:
+            raise ValueError("Cannot import draft_saved from {}".format(current_state))
+        transitions = paths[current_state]
+    elif status == "submitted":
+        if not draft_verified or not submission_confirmed:
+            raise PermissionError("submitted requires a verified draft and immediate confirmation")
+        if current_state == "AWAITING_APPROVAL":
+            if not approval_granted:
+                raise PermissionError("Explicit CLI approval is required for this submission")
+            transitions = [("SUBMITTING", True), ("SUBMITTED", False)]
+        elif current_state == "SUBMITTING":
+            if not submission_approved:
+                raise PermissionError("Database has no approval for the active submit attempt")
+            transitions = [("SUBMITTED", False)]
+        elif current_state == "SUBMITTED":
+            transitions = []
+        else:
+            raise ValueError("Cannot import submitted from {}".format(current_state))
+    elif status in {"skipped", "failed"}:
+        target = status.upper()
+        transitions = [] if current_state == target else [(target, False)]
+    else:
+        raise ValueError("Unknown queue status {!r}".format(status))
+
+    _validate_transition_path(current_state, transitions)
+    return transitions
+
+
+def sync_application_queue(connection, queue, approved_application_ids=None):
+    if queue.get("schema_version") != 1 or queue.get("mode") != "verified_draft":
+        raise ValueError("Unsupported application queue schema or mode")
+    items = queue.get("applications")
+    if not isinstance(items, list):
+        raise ValueError("Queue applications must be a list")
+
+    approved_application_ids = set(approved_application_ids or ())
+    plans = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Each queue application must be an object")
+        application_id = item.get("id")
+        if not application_id or application_id in seen:
+            raise ValueError("Queue application IDs must be present and unique")
+        seen.add(application_id)
+        row = connection.execute(
+            """
+            SELECT a.state, a.submission_approved, j.company, j.title, j.url
+            FROM applications AS a
+            JOIN jobs AS j ON j.id = a.job_id
+            WHERE a.id = ?
+            """,
+            (application_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Unknown application {!r}".format(application_id))
+        expected = (row["company"], row["title"], row["url"])
+        received = (item.get("company"), item.get("role"), item.get("url"))
+        if received != expected:
+            raise ValueError("Queue identity mismatch for {}".format(application_id))
+        is_submit_report = item.get("status") == "submitted" or (
+            item.get("status") == "in_progress" and item.get("submission_confirmed") is True
+        )
+        if application_id in approved_application_ids and not is_submit_report:
+            raise ValueError("Submission approval does not match a submit report for {}".format(application_id))
+        transitions = _queue_transition_plan(
+            row["state"],
+            bool(row["submission_approved"]),
+            item,
+            approval_granted=application_id in approved_application_ids,
+        )
+        note_values = item.get("notes", [])
+        if not isinstance(note_values, list):
+            raise ValueError("Queue notes must be a list")
+        note = "Queue sync status={}; {}".format(
+            item.get("status"), " | ".join(str(value) for value in note_values)
+        )[:500]
+        plans.append((application_id, transitions, note))
+
+    unknown_approvals = approved_application_ids - seen
+    if unknown_approvals:
+        raise ValueError("Submission approval IDs are not present in the queue: {}".format(
+            ", ".join(sorted(unknown_approvals))
+        ))
+
+    results = []
+    for application_id, transitions, note in plans:
+        for to_state, approval_granted in transitions:
+            transition_application(
+                connection,
+                application_id,
+                to_state,
+                note=note,
+                approval_granted=approval_granted,
+            )
+        results.append(
+            {
+                "application_id": application_id,
+                "state": get_application(connection, application_id)["state"],
+                "updated": bool(transitions),
+            }
+        )
+    return {
+        "updated": sum(1 for result in results if result["updated"]),
+        "unchanged": sum(1 for result in results if not result["updated"]),
+        "applications": results,
+    }
